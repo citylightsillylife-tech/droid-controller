@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Droid Controller</title>
+<style>
+  :root{
+    --bg:#0e1116; --panel:#171b22; --line:#2a303b; --text:#e8ecf2; --mute:#8b94a3;
+    --accent:#4da3ff; --ok:#3ecf8e; --warn:#ffb547; --ng:#ff5d5d;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif}
+  body{min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:16px;gap:14px}
+  header{width:100%;max-width:560px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+  h1{font-size:18px;margin:0;letter-spacing:.04em}
+  .status{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute)}
+  .dot{width:10px;height:10px;border-radius:50%;background:var(--ng)}
+  .dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+  .dot.busy{background:var(--warn)}
+  section{width:100%;max-width:560px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+  h2{font-size:13px;color:var(--mute);font-weight:600;margin:0 0 10px;letter-spacing:.06em}
+  button{font:inherit;color:var(--text);background:#222833;border:1px solid var(--line);
+    border-radius:10px;padding:10px 12px;cursor:pointer;touch-action:manipulation}
+  button:active{transform:scale(.97)}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#04121f;font-weight:700}
+  button.danger{background:#3a1d1d;border-color:#5a2a2a}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .warnbox{display:none;max-width:560px;width:100%;background:#2b2210;border:1px solid #5a4516;
+    color:#ffd58a;border-radius:12px;padding:12px;font-size:13px;line-height:1.6}
+
+  /* Joystick */
+  .stickwrap{display:flex;flex-direction:column;align-items:center;gap:10px}
+  #stick{position:relative;width:240px;height:240px;border-radius:50%;
+    background:radial-gradient(circle at 50% 50%,#1f2530 0,#141820 70%);
+    border:2px solid var(--line);touch-action:none;user-select:none}
+  #stick::before,#stick::after{content:"";position:absolute;background:var(--line)}
+  #stick::before{left:50%;top:12px;bottom:12px;width:1px}
+  #stick::after{top:50%;left:12px;right:12px;height:1px}
+  #knob{position:absolute;width:84px;height:84px;border-radius:50%;left:78px;top:78px;
+    background:radial-gradient(circle at 35% 30%,#7cc0ff,#2b6fbf);
+    box-shadow:0 6px 18px rgba(0,0,0,.5);pointer-events:none;transition:transform .08s}
+  #stick.drag #knob{transition:none}
+  .readout{font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
+  .slider{display:flex;align-items:center;gap:10px;width:100%;font-size:13px}
+  .slider input{flex:1}
+
+  /* LED */
+  .swatches{display:grid;grid-template-columns:repeat(8,1fr);gap:8px}
+  .sw{aspect-ratio:1;border-radius:10px;border:2px solid var(--line);padding:0}
+  input[type=color]{width:48px;height:40px;border:none;background:none;padding:0}
+
+  /* Sounds */
+  .sounds{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+  .sounds button{padding:10px 0;font-variant-numeric:tabular-nums}
+
+  .help{font-size:12px;color:var(--mute);line-height:1.7}
+  kbd{background:#222833;border:1px solid var(--line);border-radius:4px;padding:0 5px;font-size:11px}
+  #log{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:var(--mute);
+    max-height:90px;overflow:auto;white-space:pre-wrap;margin:0}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Droid Controller</h1>
+  <div class="status"><span id="dot" class="dot"></span><span id="statusText">未接続</span></div>
+</header>
+
+<div id="nobt" class="warnbox">
+  このブラウザは Web Bluetooth に対応していません。<br>
+  PC / Android は <b>Google Chrome</b> または <b>Microsoft Edge</b>、iPhone / iPad は App Store の <b>「Bluefy」</b> ブラウザで開いてください。
+</div>
+
+<section>
+  <h2>接続</h2>
+  <div class="row">
+    <button id="btnConnect" class="primary">ドロイドに接続</button>
+    <button id="btnDisconnect" disabled>切断</button>
+    <button id="btnStop" class="danger" disabled>緊急停止</button>
+  </div>
+  <p class="help" style="margin:10px 0 0">
+    ドロイドの電源を入れ、一覧に出る <b>「w32 ControlHub」</b> を選んでください。
+  </p>
+</section>
+
+<section>
+  <h2>ドライブ</h2>
+  <div class="stickwrap">
+    <div id="stick"><div id="knob"></div></div>
+    <div class="readout" id="readout">前後 0% / 旋回 0°</div>
+    <div class="slider">
+      <span>最高速度</span>
+      <input id="maxSpeed" type="range" min="20" max="100" value="70">
+      <span id="maxSpeedVal" style="width:3em;text-align:right">70%</span>
+    </div>
+  </div>
+  <p class="help" style="margin:10px 0 0">
+    スティックを上下で前進・後退、左右で旋回。指を離すと停止します。<br>
+    キーボード：<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> または矢印キー、<kbd>Space</kbd> で停止。
+  </p>
+</section>
+
+<section>
+  <h2>LED カラー</h2>
+  <div class="swatches" id="swatches"></div>
+  <div class="row" style="margin-top:10px">
+    <input type="color" id="colorPick" value="#4da3ff">
+    <button id="btnColor">この色にする</button>
+    <button id="btnLedOff">消灯</button>
+  </div>
+</section>
+
+<section>
+  <h2>サウンド（22種類）</h2>
+  <div class="sounds" id="sounds"></div>
+</section>
+
+<section>
+  <h2>ログ</h2>
+  <pre id="log"></pre>
+</section>
+
+<script>
+(() => {
+  // ===== BLE protocol (based on crane-hiromu/DroidKit, MIT) =====
+  const SERVICE  = "d9d9e9e0-aa4e-4797-8151-cb41cedaf2ad";
+  const BITSNAP  = "d9d9e9e1-aa4e-4797-8151-cb41cedaf2ad"; // write target
+  const BOARD    = "d9d9e9e2-aa4e-4797-8151-cb41cedaf2ad";
+  const AUDIO    = "d9d9e9e3-aa4e-4797-8151-cb41cedaf2ad";
+  const CMD = { LED: 9, WHEEL: 10, SOUND: 15 };
+  const WHEEL = { TURN: 1, MOVE: 2 };
+  const NEUTRAL = 128;
+
+  function crc16(bytes){
+    let crc = 0xFFFF;
+    for (const b of bytes){
+      for (let i = 0; i < 8; i++){
+        const bit = ((b >> (7 - i)) & 1) === 1;
+        const c15 = ((crc >> 15) & 1) === 1;
+        crc = (crc << 1) & 0xFFFF;
+        if (c15 !== bit) crc ^= 0x1021;
+      }
+    }
+    return crc & 0xFFFF;
+  }
+  function packet(cmd, payload){
+    const n = payload.length, out = new Uint8Array(n + 4), crc = crc16(payload);
+    out[0] = ((cmd << 1) | ((n & 256) >> 8)) & 0xFF;
+    out[1] = n & 0xFF;
+    out.set(payload, 2);
+    out[n + 2] = (crc >> 8) & 0xFF;
+    out[n + 3] = crc & 0xFF;
+    return out;
+  }
+  // speed: -1..1 (positive = forward)
+  function moveValue(speed){
+    if (Math.abs(speed) < 0.03) return NEUTRAL;
+    const s = Math.min(1, Math.abs(speed));
+    return speed > 0 ? Math.min(255, 127 + Math.round(128 * s)) : Math.max(0, 128 - Math.round(128 * s));
+  }
+  // steer: -1 (left) .. 1 (right).  Device: 0..90° = right, 90..180° = left
+  function turnValue(steer){
+    if (Math.abs(steer) < 0.05) return NEUTRAL;
+    const deg = 90 - steer * 90;               // right -> 0°, left -> 180°
+    return Math.max(0, Math.min(255, Math.round(deg / 180 * 255)));
+  }
+
+  // ===== UI helpers =====
+  const $ = id => document.getElementById(id);
+  const logEl = $("log");
+  function log(msg){
+    const t = new Date().toLocaleTimeString("ja-JP",{hour12:false});
+    logEl.textContent = `[${t}] ${msg}\n` + logEl.textContent.slice(0, 3000);
+  }
+  function setStatus(state, text){
+    $("dot").className = "dot" + (state === "on" ? " on" : state === "busy" ? " busy" : "");
+    $("statusText").textContent = text;
+    const on = state === "on";
+    $("btnConnect").disabled = state !== "off";
+    $("btnDisconnect").disabled = !on;
+    $("btnStop").disabled = !on;
+  }
+
+  // ===== Connection =====
+  let device = null, chr = null;
+  let busy = false, queue = [];        // queued one-shot packets (LED / sound)
+  let pendingDrive = null;             // latest drive state only
+
+  async function connect(){
+    if (!navigator.bluetooth){ $("nobt").style.display = "block"; return; }
+    try{
+      setStatus("busy", "検索中…");
+      device = await navigator.bluetooth.requestDevice({
+        filters: [{ services: [SERVICE] }, { name: "w32 ControlHub" }],
+        optionalServices: [SERVICE]
+      });
+      device.addEventListener("gattserverdisconnected", onDisconnected);
+      setStatus("busy", "接続中…");
+      const server = await device.gatt.connect();
+      const service = await server.getPrimaryService(SERVICE);
+      chr = await service.getCharacteristic(BITSNAP);
+      // enable notifications like the original app (ignore failures)
+      for (const uuid of [BITSNAP, BOARD, AUDIO]){
+        try{ const c = await service.getCharacteristic(uuid); await c.startNotifications(); }catch(e){}
+      }
+      setStatus("on", device.name || "接続済み");
+      log("接続しました: " + (device.name || device.id));
+      enqueue(packet(CMD.SOUND, [0]));
+    }catch(e){
+      log("接続失敗: " + e.message);
+      setStatus("off", "未接続");
+    }
+  }
+  function onDisconnected(){
+    chr = null; queue = []; pendingDrive = null;
+    setStatus("off", "未接続");
+    log("切断されました");
+  }
+  async function disconnect(){
+    await stopAll();
+    setTimeout(() => { if (device?.gatt.connected) device.gatt.disconnect(); }, 250);
+  }
+
+  // Serialised writer: GATT allows one operation at a time
+  async function pump(){
+    if (busy || !chr) return;
+    busy = true;
+    try{
+      while (chr && (queue.length || pendingDrive)){
+        if (queue.length){
+          await write(queue.shift());
+        } else {
+          const d = pendingDrive; pendingDrive = null;
+          if (d.move !== sent.move){ await write(packet(CMD.WHEEL, [WHEEL.MOVE, d.move])); sent.move = d.move; }
+          if (d.turn !== sent.turn){ await write(packet(CMD.WHEEL, [WHEEL.TURN, d.turn])); sent.turn = d.turn; }
+        }
+      }
+    } finally { busy = false; }
+  }
+  async function write(bytes){
+    try{
+      if (chr.writeValueWithResponse) await chr.writeValueWithResponse(bytes);
+      else await chr.writeValue(bytes);
+    }catch(e){ log("送信エラー: " + e.message); }
+  }
+  function enqueue(bytes){ if (!chr) return; queue.push(bytes); pump(); }
+
+  const sent = { move: NEUTRAL, turn: NEUTRAL };
+  function drive(speed, steer){
+    const max = $("maxSpeed").value / 100;
+    pendingDrive = { move: moveValue(speed * max), turn: turnValue(steer) };
+    $("readout").textContent =
+      `前後 ${Math.round(speed * max * 100)}% / 旋回 ${steer === 0 ? "0" : (steer > 0 ? "右 " : "左 ") + Math.round(Math.abs(steer) * 90)}°`;
+    pump();
+  }
+  async function stopAll(){
+    pendingDrive = null;
+    sent.move = sent.turn = -1;   // force resend
+    drive(0, 0);
+  }
+
+  // ===== Joystick =====
+  const stick = $("stick"), knob = $("knob");
+  const R = 120, KR = 42, LIM = R - KR;
+  let activePointer = null;
+  function setKnob(dx, dy){ knob.style.transform = `translate(${dx}px, ${dy}px)`; }
+  function handle(e){
+    const r = stick.getBoundingClientRect();
+    let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+    const d = Math.hypot(dx, dy);
+    if (d > LIM){ dx = dx / d * LIM; dy = dy / d * LIM; }
+    setKnob(dx, dy);
+    drive(-dy / LIM, dx / LIM);
+  }
+  stick.addEventListener("pointerdown", e => {
+    activePointer = e.pointerId; stick.setPointerCapture(e.pointerId);
+    stick.classList.add("drag"); handle(e);
+  });
+  stick.addEventListener("pointermove", e => { if (e.pointerId === activePointer) handle(e); });
+  const release = e => {
+    if (e.pointerId !== activePointer) return;
+    activePointer = null; stick.classList.remove("drag"); setKnob(0, 0); stopAll();
+  };
+  stick.addEventListener("pointerup", release);
+  stick.addEventListener("pointercancel", release);
+
+  // ===== Keyboard =====
+  const keys = new Set();
+  const KEYMAP = { w:"up", arrowup:"up", s:"down", arrowdown:"down", a:"left", arrowleft:"left", d:"right", arrowright:"right" };
+  function keyDrive(){
+    const sp = (keys.has("up") ? 1 : 0) - (keys.has("down") ? 1 : 0);
+    const st = (keys.has("right") ? 1 : 0) - (keys.has("left") ? 1 : 0);
+    setKnob(st * LIM * 0.8, -sp * LIM * 0.8);
+    if (!sp && !st) stopAll(); else drive(sp, st * 0.8);
+  }
+  addEventListener("keydown", e => {
+    if (e.target.tagName === "INPUT") return;
+    const k = e.key.toLowerCase();
+    if (k === " "){ e.preventDefault(); keys.clear(); setKnob(0,0); stopAll(); return; }
+    if (KEYMAP[k] && !keys.has(KEYMAP[k])){ e.preventDefault(); keys.add(KEYMAP[k]); keyDrive(); }
+  });
+  addEventListener("keyup", e => {
+    const k = KEYMAP[e.key.toLowerCase()];
+    if (k){ keys.delete(k); keyDrive(); }
+  });
+  addEventListener("blur", () => { keys.clear(); setKnob(0,0); stopAll(); });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stopAll(); });
+
+  // ===== LED =====
+  const PRESETS = ["#ff0000","#ff7a00","#ffe600","#00ff40","#00e5ff","#0040ff","#a000ff","#ffffff"];
+  const sw = $("swatches");
+  PRESETS.forEach(c => {
+    const b = document.createElement("button");
+    b.className = "sw"; b.style.background = c; b.title = c;
+    b.onclick = () => setLED(c);
+    sw.appendChild(b);
+  });
+  function setLED(hex){
+    const v = parseInt(hex.slice(1), 16);
+    enqueue(packet(CMD.LED, [(v >> 16) & 255, (v >> 8) & 255, v & 255]));
+    log("LED " + hex);
+  }
+  $("btnColor").onclick = () => setLED($("colorPick").value);
+  $("btnLedOff").onclick = () => setLED("#000000");
+
+  // ===== Sounds =====
+  const snd = $("sounds");
+  for (let i = 0; i < 22; i++){
+    const b = document.createElement("button");
+    b.textContent = i;
+    b.onclick = () => { enqueue(packet(CMD.SOUND, [i])); log("サウンド " + i); };
+    snd.appendChild(b);
+  }
+
+  // ===== Misc =====
+  $("maxSpeed").oninput = e => { $("maxSpeedVal").textContent = e.target.value + "%"; };
+  $("btnConnect").onclick = connect;
+  $("btnDisconnect").onclick = disconnect;
+  $("btnStop").onclick = () => { keys.clear(); setKnob(0,0); stopAll(); log("緊急停止"); };
+  if (!navigator.bluetooth) $("nobt").style.display = "block";
+  setStatus("off", "未接続");
+})();
+</script>
+</body>
+</html>
