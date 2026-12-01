@@ -50,6 +50,8 @@
   /* LED */
   .swatches{display:grid;grid-template-columns:repeat(8,1fr);gap:8px}
   .sw{aspect-ratio:1;border-radius:10px;border:2px solid var(--line);padding:0}
+  select{font:inherit;color:var(--text);background:#222833;border:1px solid var(--line);border-radius:10px;padding:10px 8px}
+  button.running{background:var(--warn);border-color:var(--warn);color:#1a1200;font-weight:700}
   input[type=color]{width:48px;height:40px;border:none;background:none;padding:0}
 
   /* Sounds */
@@ -100,6 +102,27 @@
   <p class="help" style="margin:10px 0 0">
     スティックを上下で前進・後退、左右で旋回。指を離すと停止します。<br>
     キーボード：<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> または矢印キー、<kbd>Space</kbd> で停止。
+  </p>
+</section>
+
+<section>
+  <h2>ランダムモード</h2>
+  <div class="row">
+    <button id="btnRandom" disabled>ランダムモード開始</button>
+    <select id="randomLevel" aria-label="元気さ">
+      <option value="calm">おとなしい</option>
+      <option value="normal" selected>ふつう</option>
+      <option value="hyper">はしゃぐ</option>
+    </select>
+    <label class="help" style="display:flex;align-items:center;gap:6px;margin:0">
+      <input type="checkbox" id="randomSound" checked>音</label>
+    <label class="help" style="display:flex;align-items:center;gap:6px;margin:0">
+      <input type="checkbox" id="randomLed" checked>LED</label>
+  </div>
+  <div class="readout" id="randomState" style="margin-top:8px">停止中</div>
+  <p class="help" style="margin:8px 0 0">
+    前進・後退・旋回・くねくね歩き・立ち止まりをランダムに組み合わせ、合間に音とLEDも変わります。
+    速さは「最高速度」スライダーが上限です。スティック操作・緊急停止・画面の切り替えで止まります。
   </p>
 </section>
 
@@ -182,6 +205,7 @@
     $("btnConnect").disabled = state !== "off";
     $("btnDisconnect").disabled = !on;
     $("btnStop").disabled = !on;
+    $("btnRandom").disabled = !on;
   }
 
   // ===== Connection =====
@@ -215,11 +239,14 @@
     }
   }
   function onDisconnected(){
-    chr = null; queue = []; pendingDrive = null;
+    chr = null;
+    stopRandom(false);
+    queue = []; pendingDrive = null;
     setStatus("off", "未接続");
     log("切断されました");
   }
   async function disconnect(){
+    stopRandom(false);
     await stopAll();
     setTimeout(() => { if (device?.gatt.connected) device.gatt.disconnect(); }, 250);
   }
@@ -276,6 +303,7 @@
     drive(-dy / LIM, dx / LIM);
   }
   stick.addEventListener("pointerdown", e => {
+    stopRandom(false);
     activePointer = e.pointerId; stick.setPointerCapture(e.pointerId);
     stick.classList.add("drag"); handle(e);
   });
@@ -299,15 +327,15 @@
   addEventListener("keydown", e => {
     if (e.target.tagName === "INPUT") return;
     const k = e.key.toLowerCase();
-    if (k === " "){ e.preventDefault(); keys.clear(); setKnob(0,0); stopAll(); return; }
-    if (KEYMAP[k] && !keys.has(KEYMAP[k])){ e.preventDefault(); keys.add(KEYMAP[k]); keyDrive(); }
+    if (k === " "){ e.preventDefault(); stopRandom(false); keys.clear(); setKnob(0,0); stopAll(); return; }
+    if (KEYMAP[k] && !keys.has(KEYMAP[k])){ e.preventDefault(); stopRandom(false); keys.add(KEYMAP[k]); keyDrive(); }
   });
   addEventListener("keyup", e => {
     const k = KEYMAP[e.key.toLowerCase()];
     if (k){ keys.delete(k); keyDrive(); }
   });
-  addEventListener("blur", () => { keys.clear(); setKnob(0,0); stopAll(); });
-  document.addEventListener("visibilitychange", () => { if (document.hidden) stopAll(); });
+  addEventListener("blur", () => { stopRandom(false); keys.clear(); setKnob(0,0); stopAll(); });
+  document.addEventListener("visibilitychange", () => { if (document.hidden){ stopRandom(false); stopAll(); } });
 
   // ===== LED =====
   const PRESETS = ["#ff0000","#ff7a00","#ffe600","#00ff40","#00e5ff","#0040ff","#a000ff","#ffffff"];
@@ -335,11 +363,127 @@
     snd.appendChild(b);
   }
 
+
+  // ===== Random mode =====
+  const LEVELS = {
+    calm:   { speed: 0.6, pause: 1.6, act: 0.8 },
+    normal: { speed: 0.85, pause: 1.0, act: 1.0 },
+    hyper:  { speed: 1.0, pause: 0.5, act: 1.3 }
+  };
+  let randomGen = 0, randomOn = false;
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+  const sign = () => (Math.random() < 0.5 ? -1 : 1);
+
+  function stopRandom(manual){
+    if (!randomOn) return;
+    randomOn = false; randomGen++;
+    $("btnRandom").textContent = "ランダムモード開始";
+    $("btnRandom").classList.remove("running");
+    $("randomState").textContent = "停止中";
+    setKnob(0, 0); stopAll();
+    log(manual ? "ランダムモード停止" : "ランダムモード停止（手動操作）");
+  }
+  function startRandom(){
+    if (!chr || randomOn) return;
+    randomOn = true;
+    const gen = ++randomGen;
+    $("btnRandom").textContent = "ランダムモード停止";
+    $("btnRandom").classList.add("running");
+    log("ランダムモード開始");
+    randomLoop(gen);
+  }
+  // sleep that reports whether the run is still alive
+  const alive = gen => randomOn && gen === randomGen && !!chr;
+  function nap(gen, sec){
+    return new Promise(r => setTimeout(() => r(alive(gen)), Math.max(50, sec * 1000)));
+  }
+  function show(text){ $("randomState").textContent = "いま：" + text; }
+  function rDrive(speed, steer){
+    setKnob(steer * LIM * 0.9, -speed * LIM * 0.9);
+    drive(speed, steer);
+  }
+  function maybeExtras(prob){
+    if ($("randomSound").checked && Math.random() < prob){
+      const n = Math.floor(Math.random() * 22);
+      enqueue(packet(CMD.SOUND, [n]));
+    }
+    if ($("randomLed").checked && Math.random() < prob * 0.7){
+      // vivid random colour via HSV(s=1, v=1)
+      const h = Math.random() * 6, i = Math.floor(h), f = h - i;
+      const q = Math.round(255 * (1 - f)), t = Math.round(255 * f);
+      const rgb = [[255,t,0],[q,255,0],[0,255,t],[0,q,255],[t,0,255],[255,0,q]][i % 6];
+      enqueue(packet(CMD.LED, rgb));
+    }
+  }
+
+  // Each behaviour returns false if the run was cancelled
+  const BEHAVIOURS = [
+    { w: 5, name: "とことこ前進", run: async (g, L) => {
+        rDrive(rnd(0.45, 0.9) * L.speed, rnd(-0.4, 0.4));
+        return nap(g, rnd(0.8, 2.2) * L.act);
+    }},
+    { w: 3, name: "曲がりながら進む", run: async (g, L) => {
+        rDrive(rnd(0.4, 0.75) * L.speed, sign() * rnd(0.6, 1));
+        return nap(g, rnd(0.8, 1.8) * L.act);
+    }},
+    { w: 2, name: "くねくね歩き", run: async (g, L) => {
+        let s = sign();
+        for (let i = 0; i < 4; i++){
+          rDrive(0.55 * L.speed, s * 0.8); s = -s;
+          if (!await nap(g, 0.45)) return false;
+        }
+        return true;
+    }},
+    { w: 2, name: "バック", run: async (g, L) => {
+        rDrive(-rnd(0.4, 0.7) * L.speed, sign() * rnd(0, 0.8));
+        return nap(g, rnd(0.5, 1.1) * L.act);
+    }},
+    { w: 2, name: "きょろきょろ", run: async (g, L) => {
+        rDrive(0, 0); maybeExtras(0.8);
+        for (let i = 0; i < 3; i++){
+          rDrive(0.3 * L.speed, sign());
+          if (!await nap(g, 0.3)) return false;
+          rDrive(0, 0);
+          if (!await nap(g, rnd(0.3, 0.7))) return false;
+        }
+        return true;
+    }},
+    { w: 3, name: "ひと休み", run: async (g, L) => {
+        rDrive(0, 0); maybeExtras(0.6);
+        return nap(g, rnd(0.8, 2.5) * L.pause);
+    }}
+  ];
+  const TOTAL_W = BEHAVIOURS.reduce((s, b) => s + b.w, 0);
+  function chooseBehaviour(prev){
+    for (let tries = 0; tries < 5; tries++){
+      let r = Math.random() * TOTAL_W;
+      for (const b of BEHAVIOURS){ if ((r -= b.w) < 0){ if (b !== prev || tries === 4) return b; break; } }
+    }
+    return BEHAVIOURS[0];
+  }
+
+  async function randomLoop(gen){
+    let prev = null;
+    maybeExtras(1);
+    while (alive(gen)){
+      const L = LEVELS[$("randomLevel").value] || LEVELS.normal;
+      const b = chooseBehaviour(prev); prev = b;
+      show(b.name);
+      maybeExtras(0.35);
+      if (!await b.run(gen, L)) break;
+      // short settle between moves
+      rDrive(0, 0);
+      if (!await nap(gen, rnd(0.2, 0.6) * L.pause)) break;
+    }
+  }
+  $("btnRandom").onclick = () => randomOn ? stopRandom(true) : startRandom();
+
   // ===== Misc =====
   $("maxSpeed").oninput = e => { $("maxSpeedVal").textContent = e.target.value + "%"; };
   $("btnConnect").onclick = connect;
   $("btnDisconnect").onclick = disconnect;
-  $("btnStop").onclick = () => { keys.clear(); setKnob(0,0); stopAll(); log("緊急停止"); };
+  $("btnStop").onclick = () => { stopRandom(false); keys.clear(); setKnob(0,0); stopAll(); log("緊急停止"); };
   if (!navigator.bluetooth) $("nobt").style.display = "block";
   setStatus("off", "未接続");
 })();
